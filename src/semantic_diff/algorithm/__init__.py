@@ -1,11 +1,22 @@
-"""algorithm subpackage — STED algorithm modules.
+"""algorithm subpackage — public API for the STED algorithm.
 
-Exports are added incrementally as sub-plans are completed.
-Plan 01: HungarianMatcher (matcher.py)
-Plan 02: CostFunctions (costs.py) and STEDConfig (config.py)
-Plan 03: STEDAlgorithm (sted.py), Normalizer (normalizer.py), ArrayMode (array_mode.py)
+Provides the core semantic similarity algorithm, its configuration, and
+array-comparison mode control.  Import from this module (not from
+sub-modules directly) to stay on the stable public interface.
+
+Example::
+
+    from semantic_diff.algorithm import STEDAlgorithm, STEDConfig, ArrayComparisonMode
+    from semantic_diff.backends import StaticBackend
+
+    algo = STEDAlgorithm(backend=StaticBackend())
+    score = algo.compute({"user_name": "Alice"}, {"userName": "Alice"})
+    # score > 0.85  (naming-convention equivalents)
 """
 
 from __future__ import annotations
 
-__all__: list[str] = []
+from semantic_diff.algorithm.config import ArrayComparisonMode, STEDConfig
+from semantic_diff.algorithm.sted import STEDAlgorithm
+
+__all__ = ["ArrayComparisonMode", "STEDAlgorithm", "STEDConfig"]
