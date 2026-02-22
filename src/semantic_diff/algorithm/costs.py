@@ -59,14 +59,27 @@ def _structural_similarity(
     return 0.0
 
 
-def _content_distance(node_a: TreeNode, node_b: TreeNode) -> float:
+def _content_distance(node_a: TreeNode, node_b: TreeNode, config: STEDConfig) -> float:
     """Compute content distance between two nodes.
 
     SCALAR nodes: 0.0 if values equal, 1.0 otherwise.
+    When config.type_coercion is True, numeric strings are coerced before
+    comparison (e.g. "123" == 123 yields 0.0).
     Non-SCALAR nodes: 0.0 (structural nodes have no content to compare).
     """
     if node_a.node_type == NodeType.SCALAR and node_b.node_type == NodeType.SCALAR:
-        return 0.0 if node_a.value == node_b.value else 1.0
+        if node_a.value == node_b.value:
+            return 0.0
+        if config.type_coercion:
+            try:
+                if type(node_a.value) in (int, float) or type(node_b.value) in (
+                    int,
+                    float,
+                ):
+                    return 0.0 if float(node_a.value) == float(node_b.value) else 1.0
+            except (ValueError, TypeError):
+                pass
+        return 1.0
     return 0.0
 
 
@@ -82,5 +95,5 @@ def cost_update(
         Float in [0, 1]: ``config.w_s * gamma_struct + config.w_c * gamma_content``
     """
     gamma_struct = 1.0 - _structural_similarity(node_a, node_b, backend)
-    gamma_content = _content_distance(node_a, node_b)
+    gamma_content = _content_distance(node_a, node_b, config)
     return config.w_s * gamma_struct + config.w_c * gamma_content
