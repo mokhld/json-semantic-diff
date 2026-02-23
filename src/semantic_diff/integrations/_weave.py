@@ -55,7 +55,7 @@ def WeaveScorer(
         ) from exc
 
     class _WeaveSTEDScorer(Scorer):  # type: ignore[misc]
-        @weave.op  # type: ignore[misc]
+        @weave.op  # type: ignore[untyped-decorator]
         def score(self, output: Any, target: Any = None) -> dict[str, float]:
             if target is None:
                 return {"semantic_similarity": 0.0}
