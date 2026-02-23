@@ -12,4 +12,9 @@ All backends satisfy the ``EmbeddingBackend`` Protocol structurally.
 
 from semantic_diff.backends.static import StaticBackend
 
-__all__ = ["StaticBackend"]
+try:
+    from semantic_diff.backends.fastembed import FastEmbedBackend
+
+    __all__ = ["FastEmbedBackend", "StaticBackend"]
+except ImportError:
+    __all__ = ["StaticBackend"]
