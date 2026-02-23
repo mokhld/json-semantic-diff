@@ -13,6 +13,9 @@ Architecture:
   must not mutate the algorithm's internal state.
 - null_equals_missing=True is implemented as a preprocessing step that strips
   None-valued keys from dicts before both the score computation and tree building.
+- Embedding results are cached via EmbeddingCache (LRU).  All unique KEY labels
+  from both trees are pre-warmed into the cache in a single embed() call before
+  the algorithm runs — guaranteeing CACH-02 (one embed call per unique label set).
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ from semantic_diff.algorithm.config import STEDConfig
 from semantic_diff.algorithm.matcher import hungarian_match
 from semantic_diff.algorithm.sted import STEDAlgorithm
 from semantic_diff.backends import StaticBackend
+from semantic_diff.cache import EmbeddingCache
 from semantic_diff.result import ComparisonResult
 from semantic_diff.tree.builder import TreeBuilder
 from semantic_diff.tree.nodes import NodeType, TreeNode
@@ -44,6 +48,14 @@ class STEDComparator:
     ``ComparisonResult`` with similarity score, matched pairs, key mappings,
     unmatched paths, and wall-clock timing.
 
+    Embedding results are automatically cached using an LRU cache.  The first
+    ``compare()`` call pre-warms the cache with all unique KEY labels from both
+    trees in a single ``embed()`` call.  Subsequent ``compare()`` calls on the
+    same documents produce **zero** backend embed calls (CACH-02).
+
+    Two separate ``STEDComparator`` instances never share cache state — each
+    instance maintains its own ``EmbeddingCache`` (CACH-01 / SC4).
+
     Example::
 
         from semantic_diff.comparator import STEDComparator
@@ -58,6 +70,7 @@ class STEDComparator:
         self,
         backend: EmbeddingBackend | None = None,
         config: STEDConfig | None = None,
+        max_cache_size: int = 512,
     ) -> None:
         """Initialise the comparator.
 
@@ -65,9 +78,17 @@ class STEDComparator:
             backend: An EmbeddingBackend-conformant object.  Defaults to
                 ``StaticBackend()`` when None.
             config:  Algorithm hyper-parameters.  Defaults to ``STEDConfig()``.
+            max_cache_size: Maximum number of string embeddings held in the
+                per-instance LRU cache.  When exceeded, the least-recently-used
+                entry is silently evicted.  Defaults to 512.
+                This is an infrastructure parameter — it is NOT part of
+                ``STEDConfig`` (which governs algorithm behaviour only).
         """
         self._config: STEDConfig = config if config is not None else STEDConfig()
-        self._backend: Any = backend if backend is not None else StaticBackend()
+        raw_backend: Any = backend if backend is not None else StaticBackend()
+        self._backend: EmbeddingCache = EmbeddingCache(
+            raw_backend, max_size=max_cache_size
+        )
         self._algorithm = STEDAlgorithm(backend=self._backend, config=self._config)
         self._builder = TreeBuilder()
 
@@ -78,8 +99,10 @@ class STEDComparator:
     def compare(self, left: Any, right: Any) -> ComparisonResult:
         """Compare two JSON values and return a rich ComparisonResult.
 
-        The comparison is stateless: calling this method twice with the same
-        inputs and config will always produce identical result values.
+        The comparison is stateless with respect to the *algorithm*: calling
+        this method twice with the same inputs and config will always produce
+        identical result values.  (The cache is a performance detail that does
+        not affect correctness.)
 
         Args:
             left:  First JSON value (dict, list, str, int, float, bool, None).
@@ -97,6 +120,19 @@ class STEDComparator:
         # Build trees ONCE for match extraction (STEDAlgorithm builds its own)
         left_tree = self._builder.build(left)
         right_tree = self._builder.build(right)
+
+        # CACH-02: batch pre-warm the cache with all unique KEY labels.
+        # Collects every KEY node label from both trees and embeds them in a
+        # single backend call.  Subsequent algorithm.compute() and
+        # _walk_object_pair() calls will serve all embeddings/similarities
+        # from the warm cache — zero additional backend embed() calls.
+        all_labels = self._collect_key_labels(left_tree) | self._collect_key_labels(
+            right_tree
+        )
+        if all_labels:
+            self._backend.embed(
+                list(all_labels)
+            )  # populates cache; return value unused
 
         # Score from algorithm (builds its own trees internally)
         score = self._algorithm.compute(left, right)
@@ -143,6 +179,31 @@ class STEDComparator:
         if isinstance(value, list):
             return [self._preprocess(item) for item in value]
         return value
+
+    # ------------------------------------------------------------------
+    # Cache pre-warming helpers
+    # ------------------------------------------------------------------
+
+    def _collect_key_labels(self, node: TreeNode) -> set[str]:
+        """Recursively collect all KEY node labels from a tree.
+
+        Uses ``node.label`` (normalized form) rather than ``node.raw_label``
+        because the algorithm's cost functions pass ``node.label`` to
+        ``backend.embed()`` / ``backend.similarity()``.  Pre-scanning with
+        the same strings ensures cache hits on every subsequent lookup.
+
+        Args:
+            node: Root (or any sub-root) of a JSON tree.
+
+        Returns:
+            Set of normalized label strings for every KEY node in the subtree.
+        """
+        labels: set[str] = set()
+        if node.node_type == NodeType.KEY:
+            labels.add(node.label)  # MUST use .label (normalized), NOT .raw_label
+        for child in node.children:
+            labels |= self._collect_key_labels(child)
+        return labels
 
     # ------------------------------------------------------------------
     # Match extraction
