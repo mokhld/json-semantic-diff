@@ -64,7 +64,9 @@ class TestPearsonCorrelation:
         """Pearson correlation between expected and actual scores exceeds 0.85."""
         expected = [p["expected_score"] for p in scored_pairs]
         actual = [p["actual_score"] for p in scored_pairs]
-        correlation, p_value = pearsonr(expected, actual)
+        correlation: float
+        p_value: float
+        correlation, p_value = pearsonr(expected, actual)  # type: ignore[assignment]
         assert correlation > 0.85, (
             f"Pearson correlation {correlation:.4f} < 0.85 threshold"
         )

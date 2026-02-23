@@ -60,11 +60,17 @@ def _make_similar_nested_500() -> tuple[dict[str, Any], dict[str, Any]]:
         mid_l: dict[str, Any] = {}
         mid_r: dict[str, Any] = {}
         for j in range(5):
-            leaf_l = {f"field_name_{i}_{j}_{k}": f"value_{i}_{j}_{k}" for k in range(8)}
-            leaf_r = {f"fieldName{i}_{j}_{k}": f"value_{i}_{j}_{k}" for k in range(8)}
+            leaf_l: dict[str, Any] = {
+                f"field_name_{i}_{j}_{k}": f"value_{i}_{j}_{k}" for k in range(8)
+            }
+            leaf_r: dict[str, Any] = {
+                f"fieldName{i}_{j}_{k}": f"value_{i}_{j}_{k}" for k in range(8)
+            }
             # Add a nested sub-object within each group
-            inner_l = {f"detail_{k}": f"d_{i}_{j}_{k}" for k in range(6)}
-            inner_r = {f"detail{k}": f"d_{i}_{j}_{k}" for k in range(6)}
+            inner_l: dict[str, Any] = {
+                f"detail_{k}": f"d_{i}_{j}_{k}" for k in range(6)
+            }
+            inner_r: dict[str, Any] = {f"detail{k}": f"d_{i}_{j}_{k}" for k in range(6)}
             leaf_l[f"details_{i}_{j}"] = inner_l
             leaf_r[f"details{i}_{j}"] = inner_r
             mid_l[f"group_{j}"] = leaf_l

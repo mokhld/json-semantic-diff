@@ -169,12 +169,7 @@ class TestPytestPluginDiscovery:
         """pytest11 entry point must be registered for semantic-diff."""
         from importlib.metadata import entry_points
 
-        eps = entry_points()
-        # Python 3.12+ returns SelectableGroups
-        if hasattr(eps, "select"):
-            pytest11_eps = eps.select(group="pytest11")
-        else:
-            pytest11_eps = eps.get("pytest11", [])
+        pytest11_eps = entry_points(group="pytest11")
 
         sd_eps = [
             ep
@@ -188,9 +183,11 @@ class TestPytestPluginDiscovery:
 
     def test_fixture_available(self):  # type: ignore[no-untyped-def]
         """assert_json_equivalent fixture must be importable from plugin."""
-        from semantic_diff.integrations._pytest_plugin import assert_json_equivalent
+        import importlib
 
-        assert callable(assert_json_equivalent)
+        mod = importlib.import_module("semantic_diff.integrations._pytest_plugin")
+        assert hasattr(mod, "assert_json_equivalent")
+        assert callable(mod.assert_json_equivalent)
 
     def test_plugin_discovery_via_pytest(self):  # type: ignore[no-untyped-def]
         """pytest --fixtures should list assert_json_equivalent."""
