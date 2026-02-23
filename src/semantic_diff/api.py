@@ -1,8 +1,8 @@
 """Public API functions for semantic-diff.
 
-This module provides the three user-facing functions: compare, is_equivalent,
-and similarity_score. Each call creates a fresh STEDComparator to guarantee
-zero global state mutation between calls.
+This module provides the four user-facing functions: compare, consistency_score,
+is_equivalent, and similarity_score. Each call creates a fresh STEDComparator
+(or ConsistencyScorer) to guarantee zero global state mutation between calls.
 """
 
 from __future__ import annotations
@@ -12,8 +12,32 @@ from typing import Any
 from semantic_diff.algorithm.config import STEDConfig
 from semantic_diff.comparator import STEDComparator
 from semantic_diff.result import ComparisonResult
+from semantic_diff.scorer import ConsistencyScorer
 
-__all__ = ["compare", "is_equivalent", "similarity_score"]
+__all__ = ["compare", "consistency_score", "is_equivalent", "similarity_score"]
+
+
+def consistency_score(
+    docs: list[Any],
+    config: STEDConfig | None = None,
+) -> float:
+    """Return a consistency score measuring how stable a generator is across samples.
+
+    The score penalizes both low average similarity (generator produces different
+    outputs) and high variance (generator is erratic). Formula:
+    ``max(0, mean(pairwise_scores) - std(pairwise_scores))``.
+
+    Args:
+        docs:   List of JSON values to score for consistency. A generator that
+                always produces the same output will score 1.0; an erratic
+                generator with high variance will score close to 0.0.
+        config: Algorithm hyper-parameters. Defaults to ``STEDConfig()`` when None.
+
+    Returns:
+        A float in [0.0, 1.0]. 1.0 means all documents are identical (perfectly
+        consistent). Returns 1.0 for empty lists and single-document lists.
+    """
+    return ConsistencyScorer(config=config).compute(docs)
 
 
 def compare(
