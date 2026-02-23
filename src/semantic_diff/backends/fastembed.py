@@ -17,6 +17,14 @@ Example::
     vecs = backend.embed(["user_name", "address"])
     print(vecs.shape)   # (2, 384)
     print(vecs.dtype)   # float32
+
+**Model selection note (Phase 8 discrimination benchmark):**
+``BAAI/bge-small-en-v1.5`` was evaluated against the key-name discrimination
+benchmark (Phase 8 SC3) and produced a gap of ~0.16 (below the 0.25 threshold).
+``sentence-transformers/all-MiniLM-L6-v2`` was substituted as the default and
+produces a gap of ~0.29 with all related naming-convention pairs scoring 1.0
+and all unrelated pairs scoring below 0.72 through the full STED stack.
+See PROJECT.md Key Decisions for the full rationale.
 """
 
 from __future__ import annotations
@@ -35,7 +43,10 @@ class FastEmbedBackend:
 
     Args:
         model_name: HuggingFace model identifier supported by fastembed.
-            Defaults to ``"BAAI/bge-small-en-v1.5"`` (384-dim, ONNX-optimized).
+            Defaults to ``"sentence-transformers/all-MiniLM-L6-v2"`` (384-dim,
+            ONNX-optimized, Apache-2.0).  This was selected over
+            ``"BAAI/bge-small-en-v1.5"`` after the Phase 8 discrimination
+            benchmark found bge-small-en-v1.5 failed the gap threshold.
         intra_op_num_threads: Number of ONNX Runtime intra-op threads.
             Pass ``1`` to prevent thread explosion in multi-worker environments.
             ``None`` (default) lets fastembed/ONNX choose automatically.
@@ -47,7 +58,7 @@ class FastEmbedBackend:
 
     def __init__(
         self,
-        model_name: str = "BAAI/bge-small-en-v1.5",
+        model_name: str = "sentence-transformers/all-MiniLM-L6-v2",
         intra_op_num_threads: int | None = None,
     ) -> None:
         try:
@@ -79,7 +90,7 @@ class FastEmbedBackend:
         Returns:
             Shape ``(N, D)`` numpy array with ``dtype=float32`` where
             ``N = len(strings)`` and ``D`` is the model's embedding dimension
-            (e.g. 384 for ``bge-small-en-v1.5``).
+            (e.g. 384 for ``all-MiniLM-L6-v2`` or ``bge-small-en-v1.5``).
         """
         if not strings:
             return np.empty((0, 384), dtype=np.float32)
