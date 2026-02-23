@@ -36,6 +36,9 @@ dependencies = [
 fastembed = ["fastembed>=0.3"]
 openai = ["openai>=1.0", "tenacity>=9.0"]
 
+[project.entry-points.pytest11]
+semantic-diff = "semantic_diff.integrations._pytest_plugin"
+
 [tool.poetry]
 requires-poetry = ">=2.0"
 packages = [
