@@ -29,6 +29,7 @@ classifiers = [
 dependencies = [
     "numpy>=1.26",
     "scipy>=1.12",
+    "cachetools>=7.0",
 ]
 
 [project.optional-dependencies]
@@ -46,6 +47,7 @@ pytest = ">=8.0"
 mypy = ">=1.19"
 ruff = ">=0.15"
 pre-commit = ">=3.6"
+types-cachetools = "^6.2.0.20251022"
 
 [tool.ruff]
 line-length = 88
