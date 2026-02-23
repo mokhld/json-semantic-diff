@@ -84,6 +84,14 @@ disallow_untyped_calls = false
 module = "fastembed"
 ignore_missing_imports = true
 
+[[tool.mypy.overrides]]
+module = "openai"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "tenacity"
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
