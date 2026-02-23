@@ -34,7 +34,7 @@ dependencies = [
 
 [project.optional-dependencies]
 fastembed = ["fastembed>=0.3"]
-openai = ["openai>=1.0"]
+openai = ["openai>=1.0", "tenacity>=9.0"]
 
 [tool.poetry]
 requires-poetry = ">=2.0"
