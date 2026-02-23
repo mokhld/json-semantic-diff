@@ -35,6 +35,9 @@ dependencies = [
 [project.optional-dependencies]
 fastembed = ["fastembed>=0.3"]
 openai = ["openai>=1.0", "tenacity>=9.0"]
+langsmith = ["langsmith>=0.1"]
+braintrust = ["braintrust>=0.0.100"]
+weave = ["weave>=0.50"]
 
 [project.entry-points.pytest11]
 semantic-diff = "semantic_diff.integrations._pytest_plugin"
@@ -93,6 +96,22 @@ ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 module = "tenacity"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "langsmith"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "langsmith.*"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "braintrust"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "weave"
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
