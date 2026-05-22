@@ -69,5 +69,3 @@ A 60-second tour of the package layout under `src/json_semantic_diff/`:
 - `api.py` — the public surface (`compare`, `similarity_score`, `is_equivalent`).
 - `integrations/` — adapters for pytest, LangSmith, Braintrust, and Weave.
 - `cache.py`, `scorer.py`, `result.py` — embedding cache, generator-consistency scorer, and the `ComparisonResult` dataclass.
-
-For deeper internals, the audit notes in `.planning/AUDIT-2026-05-21.md` summarise known issues and recent work.

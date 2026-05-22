@@ -65,7 +65,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Known issues
 - **PersistentEmbeddingCache trust requirement:** `diskcache` deserialises via `pickle`. `cache_dir` MUST be writable only by trusted principals; do not share across mutually-untrusting tenants. See `SECURITY.md`.
-- C6 (full Zhang-Shasha denominator), H9 (AUTO array-mode symmetry), I2 (Hungarian-phase work amortised across passes via the pairwise cache), I4 (`lambda_unmatched` re-calibrated), and P3 (lazy scipy import) all landed in wave 8.  Remaining audit follow-ups: F2 (per-NodeType weights), F9/F13 (async API), F14 (cross-backend calibration), T11 (real-SDK adapter integration tests).  See `.planning/AUDIT-2026-05-21.md`.
+- Recently landed: full Zhang-Shasha denominator, AUTO array-mode symmetry, Hungarian-phase work amortised across passes via the pairwise cache, `lambda_unmatched` re-calibrated, and lazy scipy import. Open follow-ups: per-`NodeType` weights, async API, cross-backend calibration, and real-SDK adapter integration tests.
 
 ## [0.0.x] — pre-history
 
