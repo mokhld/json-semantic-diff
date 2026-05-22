@@ -1,12 +1,12 @@
-"""Wide-object behaviour (audit gap T7).
+"""Wide-object behaviour.
 
 Objects with more than 100 keys exercise the Hungarian key-matching path.
-These tests guard against future regressions of audit item I2 (Hungarian
-sparsity / cubic blow-ups) and ensure the score itself stays sensible at
-scale.  They are deliberately *not* benchmarks — they run on every CI
-test pass and use a deliberately loose wall-clock ceiling so they only
-fire on truly broken cubic regressions, not on small environment-driven
-variance.
+These tests guard against future regressions in the Hungarian matching
+(sparsity / cubic blow-ups) and ensure the score itself stays sensible
+at scale.  They are deliberately *not* benchmarks — they run on every
+CI test pass and use a deliberately loose wall-clock ceiling so they
+only fire on truly broken cubic regressions, not on small
+environment-driven variance.
 """
 
 from __future__ import annotations
@@ -95,15 +95,15 @@ def _wide_dict_with_deep_subtree(n: int, deep_levels: int, leaf_value: str) -> d
 
 
 def test_wide_object_with_single_deep_leaf_change_scores_near_one() -> None:
-    """Wave-7 contract (audit C6): one deep leaf differs in a ~100-key object.
+    """One deep leaf differs in a ~100-key object.
 
-    Before the wave-7 fix, ``len(children)``-based normalisation drove this
-    case below 0.1 (the matched-pair raw distance from the deep subtree
-    exceeded the OBJECT's child count and clipped to similarity 0).  The
-    Zhang-Shasha denominator (sum of children subtree sizes) keeps the
-    score in the [0.95, 1.0) band — almost-but-not-perfect, matching the
-    intuition that "99 of 100 keys identical, one deep leaf differs"
-    should not be a structural break.
+    Before the denominator fix, ``len(children)``-based normalisation drove
+    this case below 0.1 (the matched-pair raw distance from the deep
+    subtree exceeded the OBJECT's child count and clipped to similarity
+    0).  The Zhang-Shasha denominator (sum of children subtree sizes)
+    keeps the score in the [0.95, 1.0) band — almost-but-not-perfect,
+    matching the intuition that "99 of 100 keys identical, one deep leaf
+    differs" should not be a structural break.
     """
     left = _wide_dict_with_deep_subtree(n=100, deep_levels=10, leaf_value="foo")
     right = _wide_dict_with_deep_subtree(n=100, deep_levels=10, leaf_value="bar")
@@ -115,25 +115,26 @@ def test_wide_object_with_single_deep_leaf_change_scores_near_one() -> None:
     )
 
 
-# I2 (wave 8) — pairwise label-similarity cache regression guard.
-# Before I2 every Hungarian cell triggered a fresh Levenshtein call AND
-# the comparator's downstream key-extraction pass repeated the exact
-# same lookups.  The cache in :class:`EmbeddingCache.similarity`
-# memoises pairs canonically so the extraction pass is all-hits.  On
-# a 200x200 95%-disjoint compare the wall-clock dropped ~40% (1.28s →
-# ~0.77s on dev hardware).  The ceiling below is a generous CI-friendly
-# upper bound — if a future change brings the time back near baseline,
-# the cache likely regressed.
+# Pairwise label-similarity cache regression guard.
+# Before the cache landed, every Hungarian cell triggered a fresh
+# Levenshtein call AND the comparator's downstream key-extraction pass
+# repeated the exact same lookups.  The cache in
+# :class:`EmbeddingCache.similarity` memoises pairs canonically so the
+# extraction pass is all-hits.  On a 200x200 95%-disjoint compare the
+# wall-clock dropped ~40% (1.28s → ~0.77s on dev hardware).  The
+# ceiling below is a generous CI-friendly upper bound — if a future
+# change brings the time back near baseline, the cache likely regressed.
 _DISJOINT_200_TIME_BUDGET_SECONDS = 1.0
 
 
 def test_wide_disjoint_200_under_time_budget() -> None:
-    """Audit I2 (wave 8): 200-key 95%-disjoint compare runs in <1.0s.
+    """200-key 95%-disjoint compare runs in <1.0s.
 
-    Catches a regression of the pairwise similarity cache.  Pre-I2 this
-    case sat near 1.3s on the same hardware; the cache puts it comfortably
-    under 1.0s.  The budget is set loose (>= 1.5x measured median) to
-    survive CI jitter without losing the regression signal.
+    Catches a regression of the pairwise similarity cache.  Before the
+    cache landed this case sat near 1.3s on the same hardware; the cache
+    puts it comfortably under 1.0s.  The budget is set loose
+    (>= 1.5x measured median) to survive CI jitter without losing the
+    regression signal.
     """
     left = {f"key_{i}": i for i in range(200)}
     right = {f"unrelated_{i}": i for i in range(190)} | {
