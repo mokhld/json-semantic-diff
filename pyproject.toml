@@ -8,7 +8,7 @@ build-backend = "poetry.core.masonry.api"
 
 [project]
 name = "json-semantic-diff"
-version = "0.1.0"
+version = "0.2.0"
 description = "Semantic similarity scoring for JSON structures"
 readme = "README.md"
 requires-python = ">=3.11"
