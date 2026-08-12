@@ -14,12 +14,20 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import tomllib
 import zipfile
 from pathlib import Path
 
 import pytest
 
 PROJECT_ROOT = Path(__file__).parent.parent.parent
+
+
+def _pyproject_version() -> str:
+    """Read the version from pyproject.toml — the release workflow's bump
+    target, and therefore the only place the version is allowed to live."""
+    with (PROJECT_ROOT / "pyproject.toml").open("rb") as fh:
+        return tomllib.load(fh)["project"]["version"]  # type: ignore[no-any-return]
 
 
 class TestBaseInstallNoImportError:
@@ -159,7 +167,7 @@ class TestWheelContents:
                 "json-semantic-diff" in metadata.lower()
                 or "json_semantic_diff" in metadata.lower()
             )
-            assert "0.1.0" in metadata
+            assert _pyproject_version() in metadata
 
 
 class TestPytestPluginDiscovery:
@@ -206,10 +214,15 @@ class TestPackageMetadata:
     """Verify pyproject.toml metadata completeness."""
 
     def test_version(self):  # type: ignore[no-untyped-def]
-        """Package version must be 0.1.0."""
+        """__version__ must match pyproject.toml (the release bump target).
+
+        Requires the package to be installed from the current source tree
+        (editable install locally, `poetry install` in CI) so the wheel
+        metadata that backs __version__ reflects the checked-out version.
+        """
         import json_semantic_diff
 
-        assert json_semantic_diff.__version__ == "0.1.0"
+        assert json_semantic_diff.__version__ == _pyproject_version()
 
     def test_all_exports(self):  # type: ignore[no-untyped-def]
         """__all__ must include the documented public API."""
