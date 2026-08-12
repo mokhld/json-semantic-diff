@@ -181,9 +181,13 @@ jobs:
     name: Create GitHub Release
     needs: [publish-testpypi, publish-pypi]
     # Only cut a GitHub release when the real PyPI publish actually succeeded.
-    # `!failure()` would let this run when publish-pypi was SKIPPED (e.g. a
-    # testpypi-only release), creating a GH release with no PyPI artifact.
-    if: ${{ !inputs.dry_run && needs['publish-pypi'].result == 'success' }}
+    # `!cancelled()` is required: without it the implicit success() gate
+    # skips this job whenever ANY needed job was skipped — which is every
+    # `target: pypi` release, where publish-testpypi is skipped by design
+    # (this bit the v0.2.0 release; the GH release had to be created by
+    # hand).  The explicit result check still keeps testpypi-only releases
+    # from cutting a GH release with no PyPI artifact.
+    if: ${{ !cancelled() && !inputs.dry_run && needs['publish-pypi'].result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
