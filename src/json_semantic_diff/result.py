@@ -25,9 +25,11 @@ class NodeContribution:
             without re-deriving the normalisation chain.
         kind: One of ``"matched"`` (matched pair with non-zero distance),
             ``"unmatched_left"`` (present only on the left side),
-            ``"unmatched_right"`` (present only on the right side), or
+            ``"unmatched_right"`` (present only on the right side),
             ``"value_mismatch"`` (matched container/key whose underlying
-            scalar value differs).
+            scalar value differs), or ``"key_rename"`` (a fuzzy-matched
+            key pair whose cost comes entirely from the label difference —
+            the value underneath is identical).
         detail: Optional human-readable note (e.g. ``"label 'uid' matched
             'user_id' via alias"``).  Defaults to an empty string.
     """

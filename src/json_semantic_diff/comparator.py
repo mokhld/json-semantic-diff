@@ -264,6 +264,10 @@ class STEDComparator:
            elements themselves are never removed — patterns are applied at
            the key level only.
 
+        Implemented as an iterative explicit-stack walk (not recursion) so
+        pathologically deep inputs cannot blow the C-stack before the
+        equally recursion-safe tree builder ever sees them.
+
         Args:
             value: Any valid JSON value.
 
@@ -271,48 +275,72 @@ class STEDComparator:
             A fresh structure mirroring ``value`` (immutable scalars are
             returned as-is — they cannot be mutated).
         """
-        return self._preprocess_inner(value, path="")
+        if not isinstance(value, (dict, list)):
+            return value
 
-    def _preprocess_inner(self, value: Any, path: str) -> Any:
-        """Recursive worker for ``_preprocess`` that threads the current path."""
         strip_nones = self._config.null_equals_missing
         ignore_paths = self._config.ignore_paths
 
-        if isinstance(value, dict):
-            out: dict[str, Any] = {}
-            for k, v in value.items():
-                if strip_nones and v is None:
-                    continue
-                # Only consider string keys for path matching; non-string
-                # keys (which TreeBuilder later rejects) are passed through
-                # unchanged so the rejection still surfaces with the original
-                # error message.
-                if isinstance(k, str):
-                    # RFC 6901: escape key segments so ignore_paths patterns
-                    # match the same canonical paths the tree builder emits.
-                    # Without this, a literal key "a/b" would silently fail to
-                    # be ignored by pattern "/a~1b" because the path was built
-                    # as "/a/b" (ambiguous with nesting).
-                    child_path = f"{path}/{_escape_path_segment(k)}"
-                    if any(_path_matches(p, child_path) for p in ignore_paths):
+        root: Any = {} if isinstance(value, dict) else []
+        # Each frame is (source_container, fresh_container, path).  Children
+        # are attached to the fresh container in source order at push time,
+        # so pop order never affects the shape of the output.
+        stack: list[tuple[Any, Any, str]] = [(value, root, "")]
+
+        while stack:
+            src, dst, path = stack.pop()
+            if isinstance(src, dict):
+                for k, v in src.items():
+                    if strip_nones and v is None:
                         continue
-                    out[k] = self._preprocess_inner(v, child_path)
-                else:
-                    out[k] = self._preprocess_inner(v, path)
-            return out
-        if isinstance(value, list):
-            return [
-                self._preprocess_inner(item, f"{path}/{idx}")
-                for idx, item in enumerate(value)
-            ]
-        return value
+                    # Only consider string keys for path matching; non-string
+                    # keys (which TreeBuilder later rejects) are passed
+                    # through unchanged so the rejection still surfaces with
+                    # the original error message.
+                    if isinstance(k, str):
+                        # RFC 6901: escape key segments so ignore_paths
+                        # patterns match the same canonical paths the tree
+                        # builder emits.  Without this, a literal key "a/b"
+                        # would silently fail to be ignored by pattern
+                        # "/a~1b" because the path was built as "/a/b"
+                        # (ambiguous with nesting).
+                        child_path = f"{path}/{_escape_path_segment(k)}"
+                        if any(_path_matches(p, child_path) for p in ignore_paths):
+                            continue
+                    else:
+                        child_path = path
+                    if isinstance(v, dict):
+                        fresh: Any = {}
+                        dst[k] = fresh
+                        stack.append((v, fresh, child_path))
+                    elif isinstance(v, list):
+                        fresh = []
+                        dst[k] = fresh
+                        stack.append((v, fresh, child_path))
+                    else:
+                        dst[k] = v
+            else:  # list
+                for idx, item in enumerate(src):
+                    child_path = f"{path}/{idx}"
+                    if isinstance(item, dict):
+                        fresh = {}
+                        dst.append(fresh)
+                        stack.append((item, fresh, child_path))
+                    elif isinstance(item, list):
+                        fresh = []
+                        dst.append(fresh)
+                        stack.append((item, fresh, child_path))
+                    else:
+                        dst.append(item)
+
+        return root
 
     # ------------------------------------------------------------------
     # Cache pre-warming helpers
     # ------------------------------------------------------------------
 
     def _collect_key_labels(self, node: TreeNode) -> set[str]:
-        """Recursively collect all KEY node labels from a tree.
+        """Collect all KEY node labels from a tree (iterative DFS).
 
         Uses ``node.label`` (normalized form) rather than ``node.raw_label``
         because the algorithm's cost functions pass ``node.label`` to
@@ -326,10 +354,13 @@ class STEDComparator:
             Set of normalized label strings for every KEY node in the subtree.
         """
         labels: set[str] = set()
-        if node.node_type == NodeType.KEY:
-            labels.add(node.label)  # MUST use .label (normalized), NOT .raw_label
-        for child in node.children:
-            labels |= self._collect_key_labels(child)
+        stack: list[TreeNode] = [node]
+        while stack:
+            current = stack.pop()
+            if current.node_type == NodeType.KEY:
+                # MUST use .label (normalized), NOT .raw_label
+                labels.add(current.label)
+            stack.extend(current.children)
         return labels
 
     # ------------------------------------------------------------------
@@ -383,85 +414,98 @@ class STEDComparator:
         unmatched_left: list[str],
         unmatched_right: list[str],
     ) -> None:
-        """Recursively walk a pair of nodes, matching KEY children at OBJECT nodes.
+        """Walk pairs of nodes, matching KEY children at OBJECT nodes.
+
+        Iterative DFS with an explicit stack so deeply nested documents
+        cannot blow the C-stack.  Nested OBJECT value pairs discovered
+        under matched keys are pushed and processed depth-first.
 
         Args:
             left, right: Nodes at the same structural position in each tree.
             matched_pairs, key_mappings, unmatched_left, unmatched_right:
                 Accumulator collections (mutated in place).
         """
-        # Only process OBJECT/OBJECT pairs for KEY matching
-        if left.node_type != NodeType.OBJECT or right.node_type != NodeType.OBJECT:
-            return
+        stack: list[tuple[TreeNode, TreeNode]] = [(left, right)]
 
-        left_keys = left.children  # KEY nodes
-        right_keys = right.children  # KEY nodes
+        while stack:
+            node_l, node_r = stack.pop()
 
-        # Edge case: both empty
-        if not left_keys and not right_keys:
-            return
+            # Only process OBJECT/OBJECT pairs for KEY matching
+            if (
+                node_l.node_type != NodeType.OBJECT
+                or node_r.node_type != NodeType.OBJECT
+            ):
+                continue
 
-        # Edge case: one side empty
-        if not left_keys:
-            unmatched_right.extend(k.path for k in right_keys)
-            return
-        if not right_keys:
-            unmatched_left.extend(k.path for k in left_keys)
-            return
+            left_keys = node_l.children  # KEY nodes
+            right_keys = node_r.children  # KEY nodes
 
-        # Build cost matrix: distance(left_key_i, right_key_j) = 1 - similarity
-        m = len(left_keys)
-        n = len(right_keys)
-        cost_matrix = np.empty((m, n), dtype=float)
+            # Edge case: both empty
+            if not left_keys and not right_keys:
+                continue
 
-        for i, ka in enumerate(left_keys):
-            for j, kb in enumerate(right_keys):
-                # _backend is always an EmbeddingCache (constructed in __init__),
-                # which guarantees similarity() is available — either delegated
-                # to the wrapped backend or computed via cosine of embed().
-                # aliased_key_similarity short-circuits to 1.0 when (ka, kb)
-                # match a user-declared alias pair; otherwise it delegates
-                # straight through to the cached backend.
-                key_sim = aliased_key_similarity(
-                    self._backend, ka.label, kb.label, self._alias_set
-                )
-                cost_matrix[i, j] = 1.0 - key_sim
+            # Edge case: one side empty
+            if not left_keys:
+                unmatched_right.extend(k.path for k in right_keys)
+                continue
+            if not right_keys:
+                unmatched_left.extend(k.path for k in left_keys)
+                continue
 
-        row_ind, col_ind = hungarian_match(cost_matrix)
+            # Build cost matrix: distance(left_key_i, right_key_j) = 1 - similarity
+            m = len(left_keys)
+            n = len(right_keys)
+            cost_matrix = np.empty((m, n), dtype=float)
 
-        matched_left_indices = set(row_ind.tolist())
-        matched_right_indices = set(col_ind.tolist())
-
-        # Record matched pairs
-        for r, c in zip(row_ind.tolist(), col_ind.tolist(), strict=True):
-            lk = left_keys[r]
-            rk = right_keys[c]
-            matched_pairs.append((lk.path, rk.path))
-            key_mappings[lk.raw_label] = rk.raw_label
-
-            # Recurse into value children if both are OBJECT nodes
-            if lk.children and rk.children:
-                lk_val = lk.children[0]
-                rk_val = rk.children[0]
-                if (
-                    lk_val.node_type == NodeType.OBJECT
-                    and rk_val.node_type == NodeType.OBJECT
-                ):
-                    self._walk_object_pair(
-                        lk_val,
-                        rk_val,
-                        matched_pairs,
-                        key_mappings,
-                        unmatched_left,
-                        unmatched_right,
+            for i, ka in enumerate(left_keys):
+                for j, kb in enumerate(right_keys):
+                    # _backend is always an EmbeddingCache (constructed in
+                    # __init__), which guarantees similarity() is available —
+                    # either delegated to the wrapped backend or computed via
+                    # cosine of embed().  aliased_key_similarity short-circuits
+                    # to 1.0 when (ka, kb) match a user-declared alias pair;
+                    # otherwise it delegates straight through to the cached
+                    # backend.
+                    key_sim = aliased_key_similarity(
+                        self._backend, ka.label, kb.label, self._alias_set
                     )
+                    cost_matrix[i, j] = 1.0 - key_sim
 
-        # Unmatched left keys
-        for i in range(m):
-            if i not in matched_left_indices:
-                unmatched_left.append(left_keys[i].path)
+            row_ind, col_ind = hungarian_match(cost_matrix)
 
-        # Unmatched right keys
-        for j in range(n):
-            if j not in matched_right_indices:
-                unmatched_right.append(right_keys[j].path)
+            matched_left_indices = set(row_ind.tolist())
+            matched_right_indices = set(col_ind.tolist())
+
+            # Nested OBJECT value pairs under matched keys, collected in
+            # match order and pushed in reverse so the stack pops them
+            # depth-first in the original order.
+            nested: list[tuple[TreeNode, TreeNode]] = []
+
+            # Record matched pairs
+            for r, c in zip(row_ind.tolist(), col_ind.tolist(), strict=True):
+                lk = left_keys[r]
+                rk = right_keys[c]
+                matched_pairs.append((lk.path, rk.path))
+                key_mappings[lk.raw_label] = rk.raw_label
+
+                # Descend into value children if both are OBJECT nodes
+                if lk.children and rk.children:
+                    lk_val = lk.children[0]
+                    rk_val = rk.children[0]
+                    if (
+                        lk_val.node_type == NodeType.OBJECT
+                        and rk_val.node_type == NodeType.OBJECT
+                    ):
+                        nested.append((lk_val, rk_val))
+
+            # Unmatched left keys
+            for i in range(m):
+                if i not in matched_left_indices:
+                    unmatched_left.append(left_keys[i].path)
+
+            # Unmatched right keys
+            for j in range(n):
+                if j not in matched_right_indices:
+                    unmatched_right.append(right_keys[j].path)
+
+            stack.extend(reversed(nested))

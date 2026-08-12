@@ -152,3 +152,64 @@ class TestNodeContribution:
             computation_time_ms=0.0,
         )
         assert r.explanation == ()
+
+
+class TestExplainDetails:
+    """value_mismatch entries carry the actual values; pure fuzzy key
+    renames are classified as ``key_rename`` rather than pretending the
+    value changed."""
+
+    def test_value_mismatch_detail_shows_values(self) -> None:
+        config = STEDConfig(collect_explanation=True)
+        result = compare({"age": 30}, {"age": 31}, config=config)
+        entry = next(c for c in result.explanation if c.kind == "value_mismatch")
+        assert entry.path == "/age"
+        assert entry.detail == "30 -> 31"
+
+    def test_string_values_render_json_quoted(self) -> None:
+        config = STEDConfig(collect_explanation=True)
+        result = compare({"name": "Alice"}, {"name": "Bob"}, config=config)
+        entry = next(c for c in result.explanation if c.kind == "value_mismatch")
+        assert entry.detail == '"Alice" -> "Bob"'
+
+    def test_long_string_values_truncated(self) -> None:
+        config = STEDConfig(collect_explanation=True)
+        result = compare({"blob": "x" * 500}, {"blob": "y" * 500}, config=config)
+        entry = next(c for c in result.explanation if c.kind == "value_mismatch")
+        # both sides individually capped, so the whole detail stays short
+        assert len(entry.detail) < 150
+
+    def test_root_scalar_mismatch_detail_shows_values(self) -> None:
+        config = STEDConfig(collect_explanation=True)
+        result = compare("hello", "world", config=config)
+        entry = result.explanation[0]
+        assert entry.path == "/"
+        assert entry.detail == '"hello" -> "world"'
+
+    def test_pure_key_rename_classified_as_key_rename(self) -> None:
+        """Fuzzy-matched key over an identical value: the score cost comes
+        from the label, not the value — it must not read as a value change."""
+        config = STEDConfig(collect_explanation=True)
+        result = compare(
+            {"email_address": "a@b.com"}, {"mailAddress": "a@b.com"}, config=config
+        )
+        kinds = {c.kind for c in result.explanation}
+        assert "key_rename" in kinds
+        assert "value_mismatch" not in kinds
+        entry = next(c for c in result.explanation if c.kind == "key_rename")
+        assert entry.detail == "email_address -> mailAddress"
+
+    def test_naming_convention_match_produces_no_entries(self) -> None:
+        """snake_case vs camelCase normalises to similarity 1.0 — no cost,
+        so nothing to explain."""
+        config = STEDConfig(collect_explanation=True)
+        result = compare({"user_name": "x"}, {"userName": "x"}, config=config)
+        assert result.explanation == ()
+
+    def test_rename_with_value_change_reports_value_mismatch(self) -> None:
+        config = STEDConfig(collect_explanation=True)
+        result = compare(
+            {"email_address": "a@b.com"}, {"mailAddress": "z@b.com"}, config=config
+        )
+        entry = next(c for c in result.explanation if c.kind == "value_mismatch")
+        assert entry.detail == '"a@b.com" -> "z@b.com"'

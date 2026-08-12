@@ -4,7 +4,7 @@
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-661%20passed-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/tests-1117%20passed-brightgreen.svg)]()
 [![Type Checked](https://img.shields.io/badge/mypy-strict-blue.svg)]()
 
 ## Overview
@@ -19,8 +19,10 @@ Core algorithm: **STED** (Semantic Tree Edit Distance) — tree edit distance ex
 
 - **Similarity scoring** — Normalised float in [0.0, 1.0] instead of binary match/no-match
 - **Naming convention tolerance** — `user_name`, `userName`, `UserName`, `user-name` all score 1.0 against each other
+- **Explainable scores** — Per-path breakdown of what drove the score down: value changes (`30 -> 31`), key renames, keys only on one side
 - **Rich audit trail** — Key mappings, matched pairs, unmatched paths, computation time
 - **Generator consistency** — Single-number stability metric for LLM outputs
+- **CLI included** — `json-semantic-diff left.json right.json`, with `--explain`, `--json`, and CI-friendly `--threshold` exit codes
 - **Three backends** — Zero-dependency Levenshtein, local ONNX embeddings, or OpenAI cloud
 - **Evaluation platform adapters** — pytest, LangSmith, Braintrust, W&B Weave
 - **Configurable** — Structural/content weights, array comparison modes, type coercion, null handling
@@ -102,6 +104,57 @@ is_equivalent({"name": "Alice"}, {"product": "Widget"})  # False
 is_equivalent({"user_name": "Alice"}, {"userName": "Alice"}, threshold=0.99)
 ```
 
+### Explain why a score isn't 1.0
+
+```python
+from json_semantic_diff import STEDConfig, compare, format_diff
+
+config = STEDConfig(collect_explanation=True)
+result = compare(
+    {"user_name": "Alice", "age": 30, "debug": True},
+    {"userName": "Alice", "age": 31},
+    config=config,
+)
+
+# Programmatic access: per-path contributions, highest impact first
+for c in result.explanation:
+    print(c.path, c.kind, c.detail)
+# /debug unmatched_left debug
+# /age   value_mismatch 30 -> 31
+
+# Or render the whole result as a report
+print(format_diff(result))
+# Similarity: 0.58  (computed in 0.2 ms)
+#
+# Matched (2):
+#   age <-> age
+#   user_name <-> userName
+#
+# Unmatched in left (1):
+#   /debug
+#
+# Differences (2):
+#   /debug: only in left
+#   /age: 30 -> 31
+```
+
+### Command line
+
+The `json-semantic-diff` console script (also `python -m json_semantic_diff`) compares two files, or stdin via `-`:
+
+```bash
+json-semantic-diff left.json right.json          # prints the score
+json-semantic-diff --explain left.json right.json  # human-readable report of what differs
+json-semantic-diff --json left.json right.json   # full audit trail as JSON
+cat left.json | json-semantic-diff - right.json
+
+# CI gate: exit 0 when similarity >= threshold, 1 otherwise.
+# Combine with --explain to see why a gate failed.
+json-semantic-diff --threshold 0.95 --explain expected.json actual.json
+```
+
+Flags: `--explain`, `--json`, `--threshold FLOAT`, `--verbose`, `--structural-weight`, `--content-weight`, `--array-mode {ordered,unordered,auto}` (default `ordered`, matching the library default), `--version`.
+
 ### Measure generator consistency
 
 ```python
@@ -134,19 +187,25 @@ print(consistency_score(erratic))  # ~0.32
 | `similarity_score(left, right, config=None)` | Two JSON values + optional config | `float` in [0.0, 1.0] |
 | `is_equivalent(left, right, threshold=0.85, config=None)` | Two JSON values + threshold + config | `bool` |
 | `consistency_score(docs, config=None)` | List of JSON values + optional config | `float` in [0.0, 1.0] |
+| `compare_batch(lefts, right, config=None)` | Many left values vs one right | `list[ComparisonResult]` |
+| `compare_batch_pairs(pairs, config=None)` | List of (left, right) tuples | `list[ComparisonResult]` |
+| `format_diff(result, indent=2)` | A `ComparisonResult` | Human-readable report `str` |
 
 ### ComparisonResult
 
-Returned by `compare()`. Frozen dataclass with six fields:
+Returned by `compare()`. Frozen dataclass with seven fields:
 
 | Field | Type | Description |
 |-------|------|-------------|
 | `similarity_score` | `float` | Normalised similarity in [0.0, 1.0]. 1.0 = identical. |
-| `matched_pairs` | `list[tuple[str, str]]` | JSON Pointer pairs for matched KEY nodes |
+| `matched_pairs` | `tuple[tuple[str, str], ...]` | JSON Pointer pairs for matched KEY nodes |
 | `key_mappings` | `dict[str, str]` | Raw left key name → raw right key name |
-| `unmatched_left` | `list[str]` | JSON Pointer paths with no match in right document |
-| `unmatched_right` | `list[str]` | JSON Pointer paths with no match in left document |
+| `unmatched_left` | `tuple[str, ...]` | JSON Pointer paths with no match in right document |
+| `unmatched_right` | `tuple[str, ...]` | JSON Pointer paths with no match in left document |
 | `computation_time_ms` | `float` | Wall-clock duration in milliseconds |
+| `explanation` | `tuple[NodeContribution, ...]` | Per-path contributions, highest impact first. Populated when `STEDConfig(collect_explanation=True)`; empty tuple otherwise. |
+
+Each `NodeContribution` has `path` (JSON Pointer), `contribution` (raw distance — higher means it moved the score more), `kind` (`value_mismatch`, `key_rename`, `unmatched_left`, `unmatched_right`, or `matched` for a container whose subtree differs), and `detail` (e.g. `30 -> 31` for a value change, `email_address -> mailAddress` for a rename).
 
 ### STEDConfig
 
@@ -162,6 +221,11 @@ config = STEDConfig(
     array_comparison_mode=ArrayComparisonMode.ORDERED,  # ORDERED | UNORDERED | AUTO
     type_coercion=False,                               # "42" == 42?
     null_equals_missing=False,                         # {x: null} == {}?
+    ignore_paths=("/timestamp", "/users/*/id"),        # Drop volatile keys before comparing
+    numeric_tolerance=0.0,                             # |a - b| <= tol counts as equal
+    aliases=(("uid", "user_id"),),                     # Domain synonyms match at 1.0
+    max_depth=None,                                    # Cap traversal depth (None = full)
+    collect_explanation=False,                         # Populate result.explanation
 )
 
 result = compare(doc1, doc2, config=config)
@@ -175,6 +239,11 @@ result = compare(doc1, doc2, config=config)
 | `array_comparison_mode` | `ArrayComparisonMode` | `ORDERED` | How arrays are compared. |
 | `type_coercion` | `bool` | `False` | When True, `"42"` and `42` compare as equal. |
 | `null_equals_missing` | `bool` | `False` | When True, `{"x": null}` and `{}` compare as equal. |
+| `ignore_paths` | `tuple[str, ...]` | `()` | JSON Pointer patterns stripped from both inputs before comparison (timestamps, generated ids). `*` matches one path component: `/users/*/id`. |
+| `numeric_tolerance` | `float` | `0.0` | Absolute tolerance for numeric comparison. `abs(a - b) <= tol` counts as equal (bools excluded). |
+| `aliases` | `tuple[tuple[str, str], ...]` | `()` | Key pairs forced to similarity 1.0, symmetric. Applied to raw and normalised labels. |
+| `max_depth` | `int \| None` | `None` | Cap traversal depth. Subtrees past the cap contribute full cost unless identical. Faster on deep documents, less resolution past the cap. |
+| `collect_explanation` | `bool` | `False` | When True, `result.explanation` carries the per-path breakdown of what drove the score. Off by default — no overhead on the hot path. |
 
 ### Array Comparison Modes
 

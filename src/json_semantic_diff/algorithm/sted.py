@@ -22,6 +22,7 @@ method is the only place a normalized [0, 1] similarity is returned directly.
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -36,6 +37,26 @@ from json_semantic_diff.tree.nodes import NodeType, TreeNode, subtree_size
 
 if TYPE_CHECKING:
     from json_semantic_diff.protocols import EmbeddingBackend
+
+
+_VALUE_DETAIL_MAX_LEN = 60
+
+
+def _format_scalar(value: Any) -> str:
+    """Render a scalar leaf value for explain-mode detail strings.
+
+    JSON notation (``true``/``null``, double-quoted strings) so the detail
+    reads like the documents being compared, truncated to keep single
+    entries scannable.  Values ``json.dumps`` cannot handle fall back to
+    ``repr``.
+    """
+    try:
+        text = json.dumps(value, ensure_ascii=False)
+    except (TypeError, ValueError):
+        text = repr(value)
+    if len(text) > _VALUE_DETAIL_MAX_LEN:
+        text = text[: _VALUE_DETAIL_MAX_LEN - 1] + "…"
+    return text
 
 
 def _trees_equal(a: TreeNode, b: TreeNode) -> bool:
@@ -205,7 +226,10 @@ class STEDAlgorithm:
                         path="/",
                         contribution=cost,
                         kind="value_mismatch",
-                        detail="",
+                        detail=(
+                            f"{_format_scalar(root_a.value)} -> "
+                            f"{_format_scalar(root_b.value)}"
+                        ),
                     )
                 )
 
@@ -650,9 +674,10 @@ class STEDAlgorithm:
 
         Classifies the pair:
 
-        * Both SCALAR (or one side wraps a SCALAR via KEY/ELEMENT) with
-          non-zero cost → ``value_mismatch`` (the values differ at this
-          location).
+        * KEY pair whose cost comes entirely from the key labels (fuzzy
+          rename, identical value underneath) → ``key_rename``.
+        * Both sides reduce to SCALAR leaves whose values differ →
+          ``value_mismatch`` (detail carries the actual values).
         * Anything else with non-zero cost → ``matched`` (a matched
           structural pair that still carries some distance because their
           sub-trees differ).
@@ -662,20 +687,36 @@ class STEDAlgorithm:
         final score.
         """
         assert self._explanations is not None  # invariant from caller
+        # Split the pair cost into key-label cost and value cost.  For KEY
+        # pairs, cost = label_cost + value_subtree_cost; a pure fuzzy key
+        # rename over an identical value must not read as a value change.
+        if node_a.node_type == NodeType.KEY and node_b.node_type == NodeType.KEY:
+            label_cost = cost_update(node_a, node_b, self._backend, self._config)
+        else:
+            label_cost = 0.0
+        value_cost = cost - label_cost
+
         # Resolve the "leaf" each side reduces to so we can detect a pure
         # value mismatch.  KEY/ELEMENT nodes are transparent — their value
         # child carries the actual scalar (or sub-tree).
         leaf_a = self._scalar_leaf(node_a)
         leaf_b = self._scalar_leaf(node_b)
-        if (
+        if value_cost <= 1e-12 and label_cost > 0.0:
+            kind = "key_rename"
+            detail = f"{node_a.raw_label} -> {node_b.raw_label}"
+        elif (
             leaf_a is not None
             and leaf_b is not None
             and leaf_a.node_type == NodeType.SCALAR
             and leaf_b.node_type == NodeType.SCALAR
         ):
             kind = "value_mismatch"
+            # Surface the actual values so users can see WHAT changed at
+            # this path, not just that something did.
+            detail = f"{_format_scalar(leaf_a.value)} -> {_format_scalar(leaf_b.value)}"
         else:
             kind = "matched"
+            detail = ""
         # Use the left-side path when available; falls back to the right.
         # Both should be non-empty for any non-root node.
         path = node_a.path or node_b.path or "/"
@@ -684,7 +725,7 @@ class STEDAlgorithm:
                 path=path,
                 contribution=cost,
                 kind=kind,
-                detail="",
+                detail=detail,
             )
         )
 

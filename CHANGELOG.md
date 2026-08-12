@@ -6,15 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0] — 2026-08-12
+
 ### Added
-- CLI entry point `json-semantic-diff` for ad-hoc JSON comparison; flags `--json`, `--threshold`, `--verbose`, `--structural-weight`, `--content-weight`, `--array-mode`, `--version`; reads from stdin via `-`; 100 MiB hard cap on inputs.
+- CLI entry point `json-semantic-diff` for ad-hoc JSON comparison; flags `--json`, `--explain`, `--threshold`, `--verbose`, `--structural-weight`, `--content-weight`, `--array-mode`, `--version`; reads from stdin via `-`; 100 MiB hard cap on inputs.
+- `--explain` CLI flag: prints a human-readable report of the per-path differences that drove the score (value changes with actual values, key renames, keys only on one side). Composes with `--json` (adds the `explanation` array) and with `--threshold` (shows why a CI gate failed alongside the exit code).
+- `python -m json_semantic_diff` runs the same CLI as the console script.
 - `compare_batch(lefts, right, config=None)` and `compare_batch_pairs(pairs, config=None)` — share one `STEDComparator` so the embedding cache amortises across the batch.
-- `format_diff(result, indent=2)` — human-readable side-by-side renderer of a `ComparisonResult`.
+- `format_diff(result, indent=2)` — human-readable side-by-side renderer of a `ComparisonResult`; when the result carries explain-mode data, a `Differences` section lists per-path value changes, key renames, and one-sided keys, highest impact first.
 - `STEDConfig.ignore_paths` with `*` wildcard; patterns are RFC 6901-aware so keys containing `/` or `~` can still be targeted.
 - `STEDConfig.aliases` — bidirectional custom key-equivalence; short-circuits backend similarity to 1.0.
 - `STEDConfig.numeric_tolerance` for float scalar comparison.
 - `STEDConfig.max_depth` for cost-capped traversal; identical sub-trees at the cap correctly score 0 cost.
-- `STEDConfig.collect_explanation` — when True, `ComparisonResult.explanation` carries a sorted `tuple[NodeContribution, ...]` of per-path attribution.
+- `STEDConfig.collect_explanation` — when True, `ComparisonResult.explanation` carries a sorted `tuple[NodeContribution, ...]` of per-path attribution. `value_mismatch` entries include the actual values in `detail` (e.g. `30 -> 31`, JSON-rendered and truncated at 60 chars per side); a fuzzy-matched key whose value is identical is classified `key_rename` (detail `old_key -> new_key`) instead of pretending the value changed.
 - `ComparisonResult.to_dict()` and `to_json()` serialisers.
 - `NodeContribution` dataclass and `ComparisonResult.explanation` field, both re-exported from the top-level package.
 - `PersistentEmbeddingCache` — diskcache-backed cache that survives process restart; install with `pip install json-semantic-diff[diskcache]`.
@@ -38,6 +42,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `EmbeddingCache.similarity()` cosine fallback clamps to `[0.0, 1.0]` (was unbounded below); identical floats no longer drift below zero, opposite vectors score 0.0 instead of -1.0. Only affects custom embed-only backends.
 - `OpenAIBackend.embed()` chunks inputs > 2048 client-side; retry policy now covers `RateLimitError`, `APIConnectionError`, `APITimeoutError`, `InternalServerError` with fallback to `APIError` on older SDKs.
 - `EmbeddingCache.embed()` dedupes inputs so duplicate strings never bill the wrapped backend twice; now thread-safe via `threading.Lock`.
+- CLI `--array-mode` defaults to `ordered`, matching the `STEDConfig` default. It previously defaulted to `auto`, so the CLI and the Python API could silently score the same two documents differently. Pass `--array-mode auto` explicitly to keep the old CLI behaviour.
+- CLI threshold mode runs a single comparison (it previously computed the score twice when `--verbose` was set); exit codes and output are unchanged.
 - `BraintrustScorer` returns `BraintrustScore` (a `float` subclass carrying `.metadata` with key_mappings / unmatched paths / timing). `isinstance(x, float)` and arithmetic remain intact.
 - `LangSmithEvaluator` embeds audit-trail JSON in `EvaluationResult.comment`; returns `score=None` (was 0.0) when `run.outputs` is missing or lacks the configured key.
 - `WeaveScorer` score dict now carries `key_mappings`, `unmatched_left`, `unmatched_right`, `computation_time_ms`; returns `semantic_similarity=None` plus `skipped=True` (was 0.0) for missing reference.
@@ -49,6 +55,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `scipy.optimize.linear_sum_assignment` is now imported lazily inside `hungarian_match()` rather than at module load. Static-only consumers (no key matching past identity) no longer pay scipy's import cost; `import json_semantic_diff` drops by ~10–30 ms on cold caches.
 
 ### Fixed
+- NaN reflexivity: a document containing `NaN` (which `json.loads` produces by default) now equals itself — two NaN leaves compare as equal, so `compare(x, x)` is 1.0 for every parseable document and `consistency_score` of a stable NaN-emitting generator stays 1.0. NaN against any non-NaN value is still a mismatch.
+- Deep documents no longer raise `RecursionError` through the public `compare()` path: the comparator's preprocessing (`null_equals_missing` / `ignore_paths`), key-label collection, and match-extraction walks are now iterative, closing the gap left when only `TreeBuilder` and the STED traversal were converted. The CLI also reports a clean error when `json.loads` itself hits the recursion limit on pathologically nested input text.
 - AUTO array-mode symmetry: the `@pytest.mark.xfail` marker was dropped — the test has been xpassing because the AUTO resolver inspects both arrays' contents in one pass, so the inferred ordered/unordered choice is invariant under argument swap. Kept as a regression guard.
 - Deep-recursion stack overflow: `TreeBuilder` and `STEDAlgorithm._compute_node_distance` are now iterative explicit-stack walks. JSON nested past Python's default `sys.setrecursionlimit` no longer raises `RecursionError` from either tree construction or the STED traversal — a 10 000-deep linked-list-shaped document now compares cleanly. The public API is unchanged; the memoisation cache, depth threading, `max_depth` cap, explain-mode buffer and all scoring semantics are preserved bit-for-bit.
 - `ignore_paths` patterns now correctly match keys containing `/` or `~` — the preprocessing layer now RFC 6901-escapes path segments before testing the pattern, matching the canonical paths emitted by the tree builder.
@@ -71,4 +79,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 Earlier work (project scaffolding, tree layer, STED algorithm with Hungarian matching and static backend, public API + comparator + embedding cache + consistency scorer, FastEmbed/OpenAI backends, evaluation-platform integrations, 661-test suite, CI + release workflows, rename to `json-semantic-diff`) landed before this changelog was started. See `git log` for full history.
 
-[Unreleased]: https://github.com/mokhld/json-semantic-diff/compare/HEAD~1...HEAD
+[Unreleased]: https://github.com/mokhld/json-semantic-diff/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/mokhld/json-semantic-diff/compare/v0.1.0...v0.2.0

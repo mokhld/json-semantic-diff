@@ -115,26 +115,23 @@ def test_wide_object_with_single_deep_leaf_change_scores_near_one() -> None:
     )
 
 
-# Pairwise label-similarity cache regression guard.
-# Before the cache landed, every Hungarian cell triggered a fresh
-# Levenshtein call AND the comparator's downstream key-extraction pass
-# repeated the exact same lookups.  The cache in
-# :class:`EmbeddingCache.similarity` memoises pairs canonically so the
-# extraction pass is all-hits.  On a 200x200 95%-disjoint compare the
-# wall-clock dropped ~40% (1.28s → ~0.77s on dev hardware).  The
-# ceiling below is a generous CI-friendly upper bound — if a future
-# change brings the time back near baseline, the cache likely regressed.
-_DISJOINT_200_TIME_BUDGET_SECONDS = 1.0
+# Loose ceiling in the same spirit as _WIDE_TIME_BUDGET_SECONDS: this case
+# does more work (200x200 mostly-disjoint Hungarian), so the budget is
+# higher.  The previous 1.0s budget was tuned on dev hardware and failed
+# every run on GitHub's slower runners (~1.35s measured), turning CI red
+# for weeks.  Fine-grained tracking of the pairwise similarity cache
+# (1.28s → 0.77s on dev hardware when it landed) lives in
+# tests/benchmarks, which the weekly benchmark job runs — this test only
+# guards against catastrophic (order-of-magnitude) blowups.
+_DISJOINT_200_TIME_BUDGET_SECONDS = 5.0
 
 
 def test_wide_disjoint_200_under_time_budget() -> None:
-    """200-key 95%-disjoint compare runs in <1.0s.
+    """200-key 95%-disjoint compare stays within a loose wall-clock budget.
 
-    Catches a regression of the pairwise similarity cache.  Before the
-    cache landed this case sat near 1.3s on the same hardware; the cache
-    puts it comfortably under 1.0s.  The budget is set loose
-    (>= 1.5x measured median) to survive CI jitter without losing the
-    regression signal.
+    Catches obvious complexity blowups in the matching path on any
+    hardware CI happens to run on.  Precise perf tracking belongs to
+    tests/benchmarks, not the default suite.
     """
     left = {f"key_{i}": i for i in range(200)}
     right = {f"unrelated_{i}": i for i in range(190)} | {

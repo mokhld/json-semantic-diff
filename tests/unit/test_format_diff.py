@@ -278,3 +278,50 @@ class TestSnapshot:
             "  /createdAt"
         )
         assert format_diff(result) == expected
+
+
+class TestDifferencesSection:
+    """format_diff renders explain-mode contributions when present."""
+
+    def test_no_differences_section_without_explanation(self) -> None:
+        from json_semantic_diff import compare
+
+        out = format_diff(compare({"a": 1}, {"a": 2}))
+        assert "Differences" not in out
+
+    def test_differences_section_lists_value_changes(self) -> None:
+        from json_semantic_diff import STEDConfig, compare
+
+        config = STEDConfig(collect_explanation=True)
+        out = format_diff(
+            compare({"a": 1, "b": "x"}, {"a": 2, "b": "x"}, config=config)
+        )
+        assert "Differences (1):" in out
+        assert "  /a: 1 -> 2" in out
+
+    def test_differences_section_labels_one_sided_keys(self) -> None:
+        from json_semantic_diff import STEDConfig, compare
+
+        config = STEDConfig(collect_explanation=True)
+        out = format_diff(compare({"a": 1, "gone": 2}, {"a": 1}, config=config))
+        assert "/gone: only in left" in out
+        out2 = format_diff(compare({"a": 1}, {"a": 1, "added": 3}, config=config))
+        assert "/added: only in right" in out2
+
+    def test_differences_section_labels_key_renames(self) -> None:
+        from json_semantic_diff import STEDConfig, compare
+
+        config = STEDConfig(collect_explanation=True)
+        out = format_diff(
+            compare(
+                {"email_address": "a@b.com"}, {"mailAddress": "a@b.com"}, config=config
+            )
+        )
+        assert "key renamed: email_address -> mailAddress" in out
+
+    def test_differences_respect_indent(self) -> None:
+        from json_semantic_diff import STEDConfig, compare
+
+        config = STEDConfig(collect_explanation=True)
+        out = format_diff(compare({"a": 1}, {"a": 2}, config=config), indent=4)
+        assert "    /a: 1 -> 2" in out
