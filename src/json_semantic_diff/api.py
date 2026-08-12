@@ -14,7 +14,7 @@ from typing import Any
 
 from json_semantic_diff.algorithm.config import STEDConfig
 from json_semantic_diff.comparator import STEDComparator
-from json_semantic_diff.result import ComparisonResult
+from json_semantic_diff.result import ComparisonResult, NodeContribution
 from json_semantic_diff.scorer import ConsistencyScorer
 
 __all__ = [
@@ -195,11 +195,13 @@ def compare_batch_pairs(
 def format_diff(result: ComparisonResult, indent: int = 2) -> str:
     """Render a :class:`ComparisonResult` as a human-friendly text report.
 
-    Produces a deterministic side-by-side summary with three optional
-    sections: matched key pairs, keys unmatched on the left, and keys
-    unmatched on the right.  Empty sections are skipped entirely (their
-    headers are not printed) so the output stays tight on identical or
-    near-identical inputs.
+    Produces a deterministic side-by-side summary with four optional
+    sections: matched key pairs, keys unmatched on the left, keys
+    unmatched on the right, and — when the result carries explain-mode
+    data (``STEDConfig(collect_explanation=True)``) — the per-path
+    differences that drove the score, highest impact first.  Empty
+    sections are skipped entirely (their headers are not printed) so the
+    output stays tight on identical or near-identical inputs.
 
     Output shape::
 
@@ -217,9 +219,14 @@ def format_diff(result: ComparisonResult, indent: int = 2) -> str:
         Unmatched in right (1):
           /createdAt
 
+        Differences (2):
+          /age: 30 -> 31
+          /tags: nested differences
+
     Determinism: matched pairs are sorted alphabetically by the LEFT
     label (the last path component of the left key); unmatched paths are
-    sorted alphabetically.  This means two runs over the same inputs
+    sorted alphabetically; differences keep the explanation order
+    (contribution descending).  This means two runs over the same inputs
     always produce byte-identical output (modulo the timing line).
 
     Args:
@@ -270,7 +277,31 @@ def format_diff(result: ComparisonResult, indent: int = 2) -> str:
         for path in sorted(result.unmatched_right):
             lines.append(f"{pad}{path}")
 
+    if result.explanation:
+        lines.append("")
+        lines.append(f"Differences ({len(result.explanation)}):")
+        for contrib in result.explanation:
+            lines.append(f"{pad}{contrib.path}: {_describe_contribution(contrib)}")
+
     return "\n".join(lines)
+
+
+def _describe_contribution(contrib: NodeContribution) -> str:
+    """One-line human description of a single explain-mode contribution."""
+    if contrib.kind == "value_mismatch":
+        return contrib.detail or "value differs"
+    if contrib.kind == "key_rename":
+        suffix = f": {contrib.detail}" if contrib.detail else ""
+        return f"key renamed{suffix}"
+    # The path's last segment already names the key, so the raw-label
+    # detail on unmatched entries would only repeat it.
+    if contrib.kind == "unmatched_left":
+        return "only in left"
+    if contrib.kind == "unmatched_right":
+        return "only in right"
+    # "matched": a matched container whose subtree carries distance — its
+    # leaf-level causes appear as their own entries.
+    return contrib.detail or "nested differences"
 
 
 def _last_segment(path: str) -> str:

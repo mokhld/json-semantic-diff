@@ -587,3 +587,61 @@ class TestMaxDepthDeepIdenticals:
         # Identical inputs under a depth cap should still score very high
         # (the cap declines further work but should not invent disagreement).
         assert cmp.compare(deep, deep).similarity_score >= 0.5
+
+
+# ---------------------------------------------------------------------------
+# Regression: deep nesting through the PUBLIC compare() path
+# ---------------------------------------------------------------------------
+
+
+def _nested_dict(depth: int, leaf: object) -> dict:
+    """Build a linked-list-shaped dict ``{"k": {"k": ... {"leaf": leaf}}}``."""
+    root: dict = {}
+    current = root
+    for _ in range(depth):
+        nxt: dict = {}
+        current["k"] = nxt
+        current = nxt
+    current["leaf"] = leaf
+    return root
+
+
+class TestDeepNestingPublicPath:
+    """Pathologically deep documents must not raise RecursionError.
+
+    The algorithm walk and tree builder were already iterative; these
+    tests pin the comparator's own preprocessing, label collection, and
+    match-extraction walks, which used to be recursive and blew the
+    C-stack even though the scoring core survived.
+    """
+
+    def test_deep_self_compare_scores_one(self) -> None:
+        deep = _nested_dict(5_000, leaf=1)
+        cmp = STEDComparator()
+        assert cmp.compare(deep, deep).similarity_score == pytest.approx(1.0)
+
+    def test_deep_compare_with_preprocessing_options(self) -> None:
+        """null_equals_missing and ignore_paths walk the whole document."""
+        deep = _nested_dict(5_000, leaf=1)
+        cfg = STEDConfig(null_equals_missing=True, ignore_paths=("/absent",))
+        cmp = STEDComparator(config=cfg)
+        assert cmp.compare(deep, deep).similarity_score == pytest.approx(1.0)
+
+    def test_deep_lists_self_compare(self) -> None:
+        nested: list = [1]
+        for _ in range(5_000):
+            nested = [nested]
+        cmp = STEDComparator()
+        assert cmp.compare(nested, nested).similarity_score == pytest.approx(1.0)
+
+    def test_preprocess_preserves_structure_and_order(self) -> None:
+        """The iterative preprocess emits an equal copy, order intact."""
+        doc = {
+            "b": [1, {"x": None, "y": [2, 3]}, "s"],
+            "a": {"nested": {"deep": True}},
+        }
+        cmp = STEDComparator()
+        processed = cmp._preprocess(doc)
+        assert processed == doc
+        assert processed is not doc
+        assert list(processed) == list(doc)

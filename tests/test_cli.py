@@ -292,3 +292,139 @@ class TestArrayMode:
         assert rc == 0
         score = float(capsys.readouterr().out.strip())
         assert 0.0 <= score <= 1.0
+
+    def test_default_array_mode_matches_library_default(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """No --array-mode flag must score identically to the Python API.
+
+        The CLI used to default to 'auto' while STEDConfig defaults to
+        ORDERED, so the same two documents silently scored differently
+        depending on which surface you used.
+        """
+        from json_semantic_diff import similarity_score
+
+        payload_left = {"tags": ["admin", "beta"], "n": 1}
+        payload_right = {"tags": ["beta", "admin"], "n": 1}
+        left = _write(tmp_path, "left.json", payload_left)
+        right = _write(tmp_path, "right.json", payload_right)
+
+        rc = main([left, right])
+
+        assert rc == 0
+        cli_score = float(capsys.readouterr().out.strip())
+        assert cli_score == pytest.approx(similarity_score(payload_left, payload_right))
+
+
+class TestExplainFlag:
+    """Tests for the ``--explain`` report mode."""
+
+    def test_explain_prints_report_with_differences(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        left = _write(tmp_path, "left.json", {"age": 30, "only_left": True})
+        right = _write(tmp_path, "right.json", {"age": 31})
+
+        rc = main(["--explain", left, right])
+
+        assert rc == 0
+        out = capsys.readouterr().out
+        assert out.startswith("Similarity: ")
+        assert "Differences (" in out
+        assert "/age: 30 -> 31" in out
+        assert "/only_left: only in left" in out
+
+    def test_explain_identical_docs_has_no_differences_section(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        left = _write(tmp_path, "left.json", {"a": 1})
+        right = _write(tmp_path, "right.json", {"a": 1})
+
+        rc = main(["--explain", left, right])
+
+        assert rc == 0
+        out = capsys.readouterr().out
+        assert out.startswith("Similarity: 1.00")
+        assert "Differences" not in out
+
+    def test_explain_with_json_adds_explanation_array(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        left = _write(tmp_path, "left.json", {"a": 1})
+        right = _write(tmp_path, "right.json", {"a": 2})
+
+        rc = main(["--json", "--explain", left, right])
+
+        assert rc == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert "explanation" in payload
+        assert payload["explanation"][0]["path"] == "/a"
+        assert payload["explanation"][0]["detail"] == "1 -> 2"
+
+    def test_json_without_explain_has_no_explanation(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        left = _write(tmp_path, "left.json", {"a": 1})
+        right = _write(tmp_path, "right.json", {"a": 2})
+
+        rc = main(["--json", left, right])
+
+        assert rc == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert "explanation" not in payload
+
+    def test_explain_in_threshold_mode_prints_report_and_exit_code(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """CI usage: --threshold --explain shows WHY the gate failed."""
+        left = _write(tmp_path, "left.json", {"a": 1})
+        right = _write(tmp_path, "right.json", {"a": 2})
+
+        rc = main(["--threshold", "0.99", "--explain", left, right])
+
+        assert rc == 1
+        out = capsys.readouterr().out
+        assert out.startswith("Similarity: ")
+        assert "/a: 1 -> 2" in out
+
+
+class TestThresholdValidation:
+    """Threshold bounds are validated before any comparison runs."""
+
+    @pytest.mark.parametrize("value", ["1.5", "-0.1"])
+    def test_out_of_range_threshold_exit_2(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        value: str,
+    ) -> None:
+        left = _write(tmp_path, "left.json", {"a": 1})
+        right = _write(tmp_path, "right.json", {"a": 1})
+
+        rc = main(["--threshold", value, left, right])
+
+        assert rc == 2
+        assert "threshold must be in [0.0, 1.0]" in capsys.readouterr().err
+
+
+class TestPythonDashM:
+    """``python -m json_semantic_diff`` runs the same CLI."""
+
+    def test_run_module_prints_score(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        import runpy
+        import sys
+
+        left = _write(tmp_path, "left.json", {"a": 1})
+        right = _write(tmp_path, "right.json", {"a": 1})
+        monkeypatch.setattr(sys, "argv", ["json-semantic-diff", left, right])
+
+        with pytest.raises(SystemExit) as excinfo:
+            runpy.run_module("json_semantic_diff", run_name="__main__")
+
+        assert excinfo.value.code == 0
+        assert float(capsys.readouterr().out.strip()) == pytest.approx(1.0)

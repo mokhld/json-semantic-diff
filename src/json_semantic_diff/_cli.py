@@ -18,7 +18,7 @@ from importlib import metadata
 from typing import Any, TextIO
 
 from json_semantic_diff.algorithm.config import ArrayComparisonMode, STEDConfig
-from json_semantic_diff.api import compare, is_equivalent
+from json_semantic_diff.api import compare, format_diff
 
 __all__ = ["main"]
 
@@ -29,6 +29,7 @@ Score the semantic similarity between two JSON documents.
 Examples:
   json-semantic-diff left.json right.json
   json-semantic-diff --json left.json right.json
+  json-semantic-diff --explain left.json right.json
   json-semantic-diff --threshold 0.95 left.json right.json
   cat left.json | json-semantic-diff - right.json
   json-semantic-diff --structural-weight 0.7 --content-weight 0.3 a.json b.json
@@ -59,6 +60,17 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         dest="json_output",
         help="Print the full ComparisonResult as JSON (audit trail) instead of just the score.",
+    )
+    parser.add_argument(
+        "--explain",
+        action="store_true",
+        help=(
+            "Explain WHY the score is what it is: print a human-readable "
+            "report of the per-path differences that drove it (value changes, "
+            "keys only on one side).  With --json, adds an 'explanation' "
+            "array to the JSON output instead.  In threshold mode, the report "
+            "is printed alongside the pass/fail exit code."
+        ),
     )
     parser.add_argument(
         "--threshold",
@@ -94,9 +106,12 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--array-mode",
         choices=("auto", "ordered", "unordered"),
-        default="auto",
+        default="ordered",
         dest="array_mode",
-        help="How JSON arrays are compared (default: auto).",
+        help=(
+            "How JSON arrays are compared (default: ordered, matching the "
+            "library default so CLI and Python API scores agree)."
+        ),
     )
     parser.add_argument(
         "--version",
@@ -168,6 +183,16 @@ def _read_json(
     except json.JSONDecodeError as exc:
         print(f"error: invalid JSON in {label}: {exc}", file=stderr)
         return None, 2
+    except RecursionError:
+        # json.loads is itself recursive — nesting past the interpreter's
+        # recursion limit fails at parse time, before the (recursion-safe)
+        # comparison ever runs.
+        print(
+            f"error: {label} is nested too deeply to parse "
+            "(exceeds the Python recursion limit)",
+            file=stderr,
+        )
+        return None, 2
 
 
 def _array_mode_from_str(value: str) -> ArrayComparisonMode:
@@ -202,11 +227,19 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
+    if args.threshold is not None and not 0.0 <= args.threshold <= 1.0:
+        print(
+            f"error: threshold must be in [0.0, 1.0], got {args.threshold}",
+            file=stderr,
+        )
+        return 2
+
     try:
         config = STEDConfig(
             w_s=args.structural_weight,
             w_c=args.content_weight,
             array_comparison_mode=_array_mode_from_str(args.array_mode),
+            collect_explanation=args.explain,
         )
     except ValueError as exc:
         print(f"error: {exc}", file=stderr)
@@ -219,43 +252,29 @@ def main(argv: list[str] | None = None) -> int:
     if rc != 0:
         return rc
 
-    if args.threshold is not None:
-        try:
-            equivalent = is_equivalent(
-                left, right, threshold=args.threshold, config=config
-            )
-            if args.verbose:
-                # Re-run compare to surface the actual score; cheap relative
-                # to threshold-only path's value to humans debugging.
-                result = compare(left, right, config=config)
-                print(result.similarity_score, file=stdout)
-        except (TypeError, ValueError) as exc:
-            print(f"error: {exc}", file=stderr)
-            return 2
-        except RecursionError:
-            print(
-                "error: input nesting exceeds Python recursion limit "
-                "(known issue, audit H1)",
-                file=stderr,
-            )
-            return 2
-        return 0 if equivalent else 1
-
     try:
         result = compare(left, right, config=config)
     except (TypeError, ValueError) as exc:
         print(f"error: {exc}", file=stderr)
         return 2
-    except RecursionError:
+    except RecursionError:  # pragma: no cover - defensive net
         print(
-            "error: input nesting exceeds Python recursion limit "
-            "(known issue, audit H1)",
+            "error: input nesting exceeds the Python recursion limit",
             file=stderr,
         )
         return 2
 
+    if args.threshold is not None:
+        if args.explain:
+            print(format_diff(result), file=stdout)
+        elif args.verbose:
+            print(result.similarity_score, file=stdout)
+        return 0 if result.similarity_score >= args.threshold else 1
+
     if args.json_output:
         print(result.to_json(indent=2), file=stdout)
+    elif args.explain:
+        print(format_diff(result), file=stdout)
     else:
         print(result.similarity_score, file=stdout)
     return 0

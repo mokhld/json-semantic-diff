@@ -9,6 +9,7 @@ Implements the STED paper cost formula:
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -102,6 +103,18 @@ def _content_distance(node_a: TreeNode, node_b: TreeNode, config: STEDConfig) ->
         # 5 == 5, 5.0 == 5).  Different types like "5" vs 5 are NOT equal
         # unless the type-coercion path below accepts them.
         if type(va) is type(vb) and va == vb:
+            return 0.0
+
+        # NaN vs NaN: IEEE-754 says nan != nan, but for document comparison
+        # reflexivity wins — a document must equal itself, and json.loads
+        # produces NaN values by default.  Two NaN leaves are treated as
+        # equal.  NaN vs anything else still falls through to distance 1.0.
+        if (
+            isinstance(va, float)
+            and isinstance(vb, float)
+            and math.isnan(va)
+            and math.isnan(vb)
+        ):
             return 0.0
 
         # Same numeric value across int/float (e.g. 5 == 5.0) — int/float

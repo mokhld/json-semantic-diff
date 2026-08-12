@@ -1,22 +1,20 @@
-"""NaN and inf scalar handling (audit gap T2).
+"""NaN and inf scalar handling.
 
-These tests pin the *current* documented behaviour of ``compare`` when JSON
-inputs contain IEEE-754 special values.  They are intentionally
-characterisation tests — if the behaviour changes we want to know about it
-deliberately.
+These tests pin the documented behaviour of ``compare`` when JSON inputs
+contain IEEE-754 special values.
 
-Background
-----------
+Policy
+------
 Python's equality semantics for ``float`` are surprising at the edges:
 
 * ``float('nan') == float('nan')`` is **False** by IEEE-754 design.
 * ``float('inf') == float('inf')`` is **True**.
 
-The library inherits these semantics for scalar leaves, which means two
-identical-looking NaN-containing documents currently score < 1.0.  Whether
-to special-case NaN equality is a product decision and not yet resolved;
-this test file documents the status quo so any future change is an
-intentional choice.
+For document comparison, reflexivity wins over IEEE-754: a document must
+always equal itself, and ``json.loads`` produces NaN values by default.
+Two NaN leaves therefore compare as equal (content distance 0.0), so
+``compare(x, x) == 1.0`` holds for every parseable document.  NaN against
+any non-NaN value remains a mismatch.
 """
 
 from __future__ import annotations
@@ -26,20 +24,22 @@ import math
 from json_semantic_diff import compare
 
 
-def test_nan_vs_nan_does_not_score_one() -> None:
-    """``nan != nan`` propagates into the leaf comparison.
+def test_nan_vs_nan_scores_one() -> None:
+    """Two NaN leaves compare as equal — reflexivity holds.
 
-    Two ``{"x": nan}`` objects look identical to the eye but the value
-    comparator sees them as unequal.  Pinning the observed score so a
-    behaviour change requires touching this test deliberately.
+    ``{"x": nan}`` compared against itself (or an equal-shaped document)
+    must score 1.0.  IEEE-754 ``nan != nan`` is deliberately overridden
+    for document comparison.
     """
     result = compare({"x": float("nan")}, {"x": float("nan")})
-    # NaN equality is unusual in Python; this is the documented behaviour
-    # for now (no special-casing of NaN inside the leaf comparator).
-    # Audit C6 (wave 7): with the Zhang-Shasha subtree-size denominator
-    # the KEY-pair raw distance (0.5 for the NaN content mismatch) is
-    # divided by 2 (KEY + SCALAR), giving a similarity floor of 0.75.
-    assert result.similarity_score == 0.75
+    assert result.similarity_score == 1.0
+
+
+def test_self_compare_with_nan_scores_one() -> None:
+    """The exact same object containing NaN equals itself."""
+    doc = {"metrics": {"score": float("nan")}, "values": [1.0, float("nan")]}
+    result = compare(doc, doc)
+    assert result.similarity_score == 1.0
 
 
 def test_inf_vs_inf_scores_one() -> None:
@@ -60,10 +60,22 @@ def test_nan_vs_number_does_not_score_one() -> None:
     assert result.similarity_score < 1.0
 
 
-def test_root_nan_pin() -> None:
-    """Pin the root-scalar NaN comparison behaviour as well."""
+def test_nan_vs_inf_does_not_score_one() -> None:
+    """NaN equality is NaN-to-NaN only — other non-finite values differ."""
+    result = compare({"x": float("nan")}, {"x": float("inf")})
+    assert result.similarity_score < 1.0
+
+
+def test_nan_vs_string_does_not_score_one() -> None:
+    """NaN never equals a non-float value."""
+    result = compare({"x": float("nan")}, {"x": "nan"})
+    assert result.similarity_score < 1.0
+
+
+def test_root_nan_scores_one() -> None:
+    """Root-scalar NaN vs NaN also compares as equal."""
     result = compare(float("nan"), float("nan"))
-    assert result.similarity_score == 0.5
+    assert result.similarity_score == 1.0
 
 
 def test_root_inf_pin() -> None:
