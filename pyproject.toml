@@ -49,6 +49,12 @@ all = [
     "diskcache>=5.6",
 ]
 
+[project.urls]
+Homepage = "https://github.com/mokhld/json-semantic-diff"
+Repository = "https://github.com/mokhld/json-semantic-diff"
+Issues = "https://github.com/mokhld/json-semantic-diff/issues"
+Changelog = "https://github.com/mokhld/json-semantic-diff/blob/main/CHANGELOG.md"
+
 [project.scripts]
 json-semantic-diff = "json_semantic_diff._cli:main"
 
