@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.1] — 2026-12-29
+
+### Added
+- Project links (Homepage, Repository, Issues, Changelog) in the package metadata, so that the PyPI page shows them.
+
+### Changed
+- The README credits the paper that introduced STED ([arXiv:2512.23712](https://arxiv.org/abs/2512.23712)), says that this library is an independent implementation, and lists where it differs from the paper.
+- The README warns that `semantic-diff` on PyPI is an unrelated project, and no longer states a hard-coded number of tests.
+
+### Fixed
+- **Score-affecting:** `STEDConfig.aliases` now applies to the similarity score. Aliases were previously used only for `key_mappings`, `matched_pairs` and the unmatched paths, so the score still included the full cost of the different key names. `{"dob": "1994"}` vs `{"date_of_birth": "1994"}` with `aliases=(("dob", "date_of_birth"),)` moves from 0.81 to 1.0. With aliases set, similarity scores go up or stay the same. Without aliases, scores are unchanged.
+
 ## [0.2.0] — 2026-08-12
 
 ### Added
@@ -80,5 +92,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 Earlier work (project scaffolding, tree layer, STED algorithm with Hungarian matching and static backend, public API + comparator + embedding cache + consistency scorer, FastEmbed/OpenAI backends, evaluation-platform integrations, 661-test suite, CI + release workflows, rename to `json-semantic-diff`) landed before this changelog was started. See `git log` for full history.
 
-[Unreleased]: https://github.com/mokhld/json-semantic-diff/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/mokhld/json-semantic-diff/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/mokhld/json-semantic-diff/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/mokhld/json-semantic-diff/compare/v0.1.0...v0.2.0
