@@ -29,7 +29,7 @@ import numpy as np
 
 from json_semantic_diff.algorithm.config import ArrayComparisonMode, STEDConfig
 from json_semantic_diff.algorithm.costs import cost_delete, cost_insert, cost_update
-from json_semantic_diff.algorithm.matcher import hungarian_match
+from json_semantic_diff.algorithm.matcher import build_alias_set, hungarian_match
 from json_semantic_diff.algorithm.normalizer import normalize_similarity
 from json_semantic_diff.result import NodeContribution
 from json_semantic_diff.tree.builder import TreeBuilder
@@ -114,6 +114,7 @@ class STEDAlgorithm:
         """
         self._backend = backend
         self._config = config if config is not None else STEDConfig()
+        self._alias_set = build_alias_set(self._config.aliases)
         self._builder = TreeBuilder()
         # Memoisation cache for `_compute_node_distance`.  Keyed on
         # ``(id(node_a), id(node_b), depth)``: TreeNode identity is stable for
@@ -442,7 +443,7 @@ class STEDAlgorithm:
                     continue
                 # Malformed / empty: no child distance needed, compute now.
                 if node_type == NodeType.KEY:
-                    base = cost_update(na, nb, backend, config)
+                    base = cost_update(na, nb, backend, config, self._alias_set)
                 else:
                     base = 0.0
                 # Symmetric empty -> 0 extra; asymmetric -> 1 (insert/delete).
@@ -496,7 +497,9 @@ class STEDAlgorithm:
         node_type = node_a.node_type
 
         if node_type == NodeType.KEY:
-            key_label_dist = cost_update(node_a, node_b, self._backend, self._config)
+            key_label_dist = cost_update(
+                node_a, node_b, self._backend, self._config, self._alias_set
+            )
             value_key = (id(node_a.children[0]), id(node_b.children[0]), depth + 1)
             return key_label_dist + self._dist_cache[value_key]
 
@@ -691,7 +694,9 @@ class STEDAlgorithm:
         # pairs, cost = label_cost + value_subtree_cost; a pure fuzzy key
         # rename over an identical value must not read as a value change.
         if node_a.node_type == NodeType.KEY and node_b.node_type == NodeType.KEY:
-            label_cost = cost_update(node_a, node_b, self._backend, self._config)
+            label_cost = cost_update(
+                node_a, node_b, self._backend, self._config, self._alias_set
+            )
         else:
             label_cost = 0.0
         value_cost = cost - label_cost

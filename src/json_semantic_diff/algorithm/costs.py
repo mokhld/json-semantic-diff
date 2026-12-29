@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from json_semantic_diff.algorithm.config import STEDConfig
+from json_semantic_diff.algorithm.matcher import aliased_key_similarity
 from json_semantic_diff.tree.nodes import NodeType, TreeNode
 
 if TYPE_CHECKING:
@@ -35,16 +36,20 @@ def _structural_similarity(
     node_a: TreeNode,
     node_b: TreeNode,
     backend: EmbeddingBackend,
+    alias_set: frozenset[frozenset[str]],
 ) -> float:
     """Compute structural similarity between two nodes.
 
-    For KEY nodes: uses backend.similarity if available, else embed + cosine.
+    For KEY nodes: uses backend.similarity if available (1.0 for a pair in
+    ``alias_set``), else embed + cosine.
     For non-KEY nodes: 1.0 if same NodeType, 0.0 if different.
     """
     # Both must be KEY for label-based comparison
     if node_a.node_type == NodeType.KEY and node_b.node_type == NodeType.KEY:
         if hasattr(backend, "similarity"):
-            return float(backend.similarity(node_a.label, node_b.label))
+            return aliased_key_similarity(
+                backend, node_a.label, node_b.label, alias_set
+            )
         # Fallback: embed + cosine
         embeddings = backend.embed([node_a.label, node_b.label])
         vec_a = embeddings[0]
@@ -164,12 +169,17 @@ def cost_update(
     node_b: TreeNode,
     backend: EmbeddingBackend,
     config: STEDConfig,
+    alias_set: frozenset[frozenset[str]] = frozenset(),
 ) -> float:
     """Compute update cost between two nodes using w_s/w_c blending.
+
+    ``alias_set`` is the lookup built by
+    :func:`json_semantic_diff.algorithm.matcher.build_alias_set`; aliased KEY
+    pairs have a structural distance of 0.0.
 
     Returns:
         Float in [0, 1]: ``config.w_s * gamma_struct + config.w_c * gamma_content``
     """
-    gamma_struct = 1.0 - _structural_similarity(node_a, node_b, backend)
+    gamma_struct = 1.0 - _structural_similarity(node_a, node_b, backend, alias_set)
     gamma_content = _content_distance(node_a, node_b, config)
     return config.w_s * gamma_struct + config.w_c * gamma_content

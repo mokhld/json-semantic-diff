@@ -8,7 +8,8 @@ Guard value formula: ``finite_max * 2.0 + 1.0``
 
 This module also exposes :func:`build_alias_set` and
 :func:`aliased_key_similarity`, the alias-aware KEY similarity hook used
-by :class:`json_semantic_diff.comparator.STEDComparator` to short-circuit
+by :class:`json_semantic_diff.comparator.STEDComparator` and
+:func:`json_semantic_diff.algorithm.costs.cost_update` to short-circuit
 user-declared key-equivalence pairs (e.g. ``("uid", "user_id")``) to a
 similarity of ``1.0`` before the embedding backend is consulted.
 """

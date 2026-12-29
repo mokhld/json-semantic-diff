@@ -46,6 +46,36 @@ class TestCompare:
         result = compare({"x": None}, {}, config=STEDConfig(null_equals_missing=True))
         assert result.similarity_score == pytest.approx(1.0)
 
+    def test_config_passthrough_aliases(self) -> None:
+        result = compare(
+            {"dob": "1994"},
+            {"date_of_birth": "1994"},
+            config=STEDConfig(aliases=(("dob", "date_of_birth"),)),
+        )
+        assert result.similarity_score == pytest.approx(1.0)
+
+    def test_aliased_key_scores_like_the_same_key(self) -> None:
+        """An alias removes the key cost at any depth and keeps the value cost."""
+        left = {"people": [{"dob": "1994", "name": "Alice"}]}
+        aliased = compare(
+            left,
+            {"people": [{"date_of_birth": "1995", "name": "Alice"}]},
+            config=STEDConfig(aliases=(("date_of_birth", "dob"),)),
+        )
+        same_key = compare(left, {"people": [{"dob": "1995", "name": "Alice"}]})
+        assert aliased.similarity_score == pytest.approx(same_key.similarity_score)
+        assert aliased.similarity_score < 1.0
+
+    def test_aliased_key_with_changed_value_is_explained_as_value_change(self) -> None:
+        result = compare(
+            {"qty": 1},
+            {"amount": 2},
+            config=STEDConfig(aliases=(("qty", "amount"),), collect_explanation=True),
+        )
+        assert [(c.kind, c.detail, c.contribution) for c in result.explanation] == [
+            ("value_mismatch", "1 -> 2", 0.5)
+        ]
+
     def test_no_global_state_between_calls(self) -> None:
         r1 = compare({"a": 1}, {"a": 1})
         r2 = compare({"a": 1}, {"a": 1})
