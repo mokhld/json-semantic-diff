@@ -11,8 +11,9 @@ Architecture:
 - ELEMENT nodes: Transparent wrapper — distance = value child distance.
 - SCALAR nodes:  cost_update for exact/type-aware value comparison.
 
-Per-level normalization (STED paper formula) is applied after each child
-matching step so that deep nesting does not bias the overall score.
+Per-level normalization (adapted from the STED paper, arXiv:2512.23712) is
+applied after each child matching step so that deep nesting does not bias the
+overall score.
 
 The critical invariant: ``_compute_node_distance`` returns a raw distance
 (not normalized, may be > 1 for structural nodes).  Normalization is applied

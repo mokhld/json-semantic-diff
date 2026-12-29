@@ -4,7 +4,7 @@
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-1117%20passed-brightgreen.svg)]()
+[![Tests](https://github.com/mokhld/json-semantic-diff/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mokhld/json-semantic-diff/actions/workflows/ci.yml)
 [![Type Checked](https://img.shields.io/badge/mypy-strict-blue.svg)]()
 
 ## Overview
@@ -14,6 +14,20 @@
 Traditional JSON diff tools are binary: match or no match. `json-semantic-diff` tells you *how similar* two documents are, which is what you actually need when testing LLM outputs, validating API migrations, or measuring generator stability.
 
 Core algorithm: **STED** (Semantic Tree Edit Distance) — tree edit distance extended with semantic key matching via the Hungarian algorithm and per-level normalisation.
+
+## Paper
+
+STED was introduced in this paper:
+
+> Guanghui Wang, Jinze Yu, Xing Zhang, Dayuan Jiang, Yin Song, Tomal Deb, Xuefeng Liu and Peiyang He. "STED and Consistency Scoring: A Framework for Evaluating LLM Structured Output Reliability". 2025. [arXiv:2512.23712](https://arxiv.org/abs/2512.23712).
+
+`json-semantic-diff` is an independent implementation and is not affiliated with the authors. It differs from the paper in the following ways, so its scores are not directly comparable with the paper's published results.
+
+- The paper compares key names with embeddings (the authors used Amazon Titan Text Embeddings v2). The library's default `StaticBackend` uses Levenshtein distance on normalised keys, and embedding backends are optional.
+- The paper compares string values by meaning. The library checks them for equality.
+- The paper ignores the order of array items. The library compares arrays in order by default.
+- The paper normalises each level by the number of children and uses an unmatched penalty (λ) of 0.1. The library normalises by subtree size and uses 0.5 by default.
+- The paper's consistency score depends only on the standard deviation of the similarities, divided by its maximum possible value. The library uses `max(0, mean - std)`, so a low average similarity also lowers the score.
 
 ## Key Features
 
@@ -33,6 +47,8 @@ Core algorithm: **STED** (Semantic Tree Edit Distance) — tree edit distance ex
 ```bash
 pip install json-semantic-diff
 ```
+
+The PyPI package is `json-semantic-diff` and the import name is `json_semantic_diff`. The name `semantic-diff` on PyPI belongs to an unrelated project (a tool for reviewing git commits), so `pip install semantic-diff` installs the wrong thing.
 
 With optional backends:
 
@@ -390,6 +406,8 @@ scorer = WeaveScorer(comparator)
 
 ### The STED Algorithm
 
+The algorithm comes from the [STED paper](#paper). These steps describe how this library implements it.
+
 1. **JSON → Typed Tree.** Each JSON value becomes a tree node with a type (OBJECT, KEY, ARRAY, ELEMENT, SCALAR). KEY nodes store both raw and normalised labels.
 
 2. **Key Normalisation.** A five-pass regex pipeline converts all naming conventions to a canonical form: `userName` → `"user name"`, `user_name` → `"user name"`, `UserName` → `"user name"`, `user-name` → `"user name"`.
@@ -407,7 +425,7 @@ pairwise_scores = [compare(docs[i], docs[j]).similarity_score for all unique (i,
 consistency = max(0, mean(pairwise_scores) - std(pairwise_scores))
 ```
 
-Penalises both low average similarity (different outputs) and high variance (erratic outputs).
+Penalises both low average similarity (different outputs) and high variance (erratic outputs). This is the library's own formula, not the one in the [STED paper](#paper).
 
 ### Embedding Cache
 
@@ -426,7 +444,7 @@ poetry install --with dev
 ### Running tests
 
 ```bash
-poetry run pytest                    # All 661 tests
+poetry run pytest                    # Full test suite
 poetry run pytest -x                 # Stop on first failure
 poetry run pytest tests/unit/        # Unit tests only
 poetry run pytest tests/algorithm/   # Algorithm tests only
